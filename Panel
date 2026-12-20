@@ -1,0 +1,570 @@
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+
+local remote = Instance.new("RemoteEvent")
+remote.Name = "PrismaticEvent"
+remote.Parent = RS
+
+local START_MONEY = 100000
+local BASE_INCOME = 40000000000
+local INDEX_REWARD = 4000000000000
+
+local mutations = {
+    Normal = {Color = Color3.fromRGB(155,100,255), Mult = 1},
+    Gold = {Color = Color3.fromRGB(255,190,30), Mult = 2.5},
+    Silver = {Color = Color3.fromRGB(205,220,235), Mult = 1.2},
+    Rainbow = {Color = Color3.fromRGB(255,70,160), Mult = 3.5}
+}
+
+local held = {}
+local pets = {}
+local equipped = {}
+local indexed = {}
+local activeEgg
+local cooldown = {}
+
+local function message(p, text)
+    remote:FireClient(p, "Message", text)
+end
+
+local function setup(p)
+    local stats = p:FindFirstChild("leaderstats")
+    if not stats then
+        stats = Instance.new("Folder")
+        stats.Name = "leaderstats"
+        stats.Parent = p
+    end
+
+    local money = stats:FindFirstChild("Money")
+    if not money then
+        money = Instance.new("NumberValue")
+        money.Name = "Money"
+        money.Value = START_MONEY
+        money.Parent = stats
+    end
+end
+
+Players.PlayerAdded:Connect(setup)
+
+for _, p in ipairs(Players:GetPlayers()) do
+    setup(p)
+end
+
+local function makePart(model, name, size, pos, color, shape)
+    local part = Instance.new("Part")
+    part.Name = name
+    part.Size = size
+    part.Position = pos
+    part.Color = color
+    part.Shape = shape or Enum.PartType.Ball
+    part.Anchored = true
+    part.CanCollide = false
+    part.Parent = model
+    return part
+end
+
+local function createModel(pet, mutation)
+    local model = Instance.new("Model")
+    model.Name = "Divine Prismatic Behemoth"
+
+    local color = mutations[mutation].Color
+
+    if not pet then
+        local egg = makePart(model, "Egg",
+            Vector3.new(6,8,6), Vector3.new(0,4,0), color)
+
+        model.PrimaryPart = egg
+
+        for i = 1, 12 do
+            local a = i * math.pi * 2 / 12
+
+            local crystal = makePart(model, "Crystal",
+                Vector3.new(0.8,2,0.8),
+                Vector3.new(math.cos(a)*2.7,
+                4 + math.sin(i)*1.5,
+                math.sin(a)*2.7),
+                Color3.fromHSV(i/12,0.8,1),
+                Enum.PartType.Block)
+
+            crystal.Material = Enum.Material.Neon
+            crystal.Orientation = Vector3.new(20,i*30,25)
+        end
+    else
+        local body = makePart(model,"Body",
+            Vector3.new(8,6,6),
+            Vector3.new(0,5,0),color)
+
+        model.PrimaryPart = body
+
+        makePart(model,"Head",Vector3.new(4,4,4),
+            Vector3.new(0,5,-3.5),color)
+
+        makePart(model,"Trunk",Vector3.new(1.6,4,1.6),
+            Vector3.new(0,2.8,-5),color)
+
+        for _, x in ipairs({-2.5,2.5}) do
+            for _, z in ipairs({-1.8,1.8}) do
+                makePart(model,"Leg",Vector3.new(2,3,2),
+                    Vector3.new(x,2,z),color)
+            end
+        end
+
+        for _, x in ipairs({-1,1}) do
+            makePart(model,"Tusk",Vector3.new(1,3,1),
+                Vector3.new(x*1.6,3.5,-5),
+                Color3.fromRGB(235,240,255))
+
+            makePart(model,"Eye",Vector3.new(0.6,0.6,0.6),
+                Vector3.new(x*1.4,6,-5),
+                Color3.fromRGB(70,230,255))
+        end
+
+        for i = 1, 12 do
+            local crystal = makePart(model,"Prism",
+                Vector3.new(1.3,2.8,1.3),
+                Vector3.new(
+                    ((i-1)%4-1.5)*1.7,
+                    8,
+                    math.floor((i-1)/4)*1.7-1.5
+                ),
+                Color3.fromHSV(i/12,0.8,1),
+                Enum.PartType.Block)
+
+            crystal.Material = Enum.Material.Neon
+            crystal.Orientation = Vector3.new(20,i*30,20)
+        end
+    end
+
+    return model
+end
+
+local function labelModel(model, mutation, height)
+    local gui = Instance.new("BillboardGui")
+    gui.Size = UDim2.fromOffset(280,80)
+    gui.StudsOffsetWorldSpace = Vector3.new(0,height/2+4,0)
+    gui.AlwaysOnTop = true
+    gui.Parent = model.PrimaryPart
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1,1)
+    label.BackgroundTransparency = 1
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBold
+    label.TextColor3 = mutations[mutation].Color
+    label.TextStrokeTransparency = 0
+    label.Text = "DIVINE\nPrismatic Behemoth\n"..mutation
+    label.Parent = gui
+end
+
+local function clearWelds(model)
+    for _, v in ipairs(model:GetDescendants()) do
+        if v:IsA("WeldConstraint") then
+            v:Destroy()
+        end
+    end
+end
+
+local function attach(model, root, offset)
+    clearWelds(model)
+
+    for _, v in ipairs(model:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.Anchored = true
+        end
+    end
+
+    model:PivotTo(root.CFrame * offset)
+
+    for _, v in ipairs(model:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.CanCollide = false
+            v.Massless = true
+
+            local weld = Instance.new("WeldConstraint")
+            weld.Part0 = root
+            weld.Part1 = v
+            weld.Parent = v
+
+            v.Anchored = false
+        end
+    end
+end
+
+local function getRoot(p)
+    local char = p.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function spawnEgg(p, height, mutation)
+    if not mutations[mutation] then return end
+
+    local now = os.clock()
+    if cooldown[p] and now-cooldown[p] < 2 then return end
+    cooldown[p] = now
+
+    local forest = workspace:FindFirstChild("ForestSpawn")
+
+    if not forest or not forest:IsA("BasePart") then
+        message(p,"Create ForestSpawn in Workspace!")
+        return
+    end
+
+    if activeEgg and activeEgg.Parent then
+        for _, item in pairs(held) do
+            if item.model == activeEgg then
+                message(p,"The egg is being carried!")
+                return
+            end
+        end
+
+        activeEgg:Destroy()
+    end
+
+    height = math.clamp(tonumber(height) or 15,15,190)
+
+    local model = createModel(false,mutation)
+    model:ScaleTo(height/8)
+    model.Parent = workspace
+
+    model:PivotTo(CFrame.new(
+        forest.Position + Vector3.new(0,height/2,0)
+    ))
+
+    local data = {
+        height = height,
+        mutation = mutation
+    }
+
+    labelModel(model,mutation,height)
+
+    local prompt = Instance.new("ProximityPrompt")
+    prompt.ActionText = "Collect / Steal"
+    prompt.ObjectText = "Divine Prismatic Behemoth"
+    prompt.HoldDuration = 1
+    prompt.MaxActivationDistance = 20
+    prompt.RequiresLineOfSight = false
+    prompt.Parent = model.PrimaryPart
+
+    prompt.Triggered:Connect(function(player)
+        if held[player] then return end
+
+        local root = getRoot(player)
+        if not root then return end
+
+        for owner, item in pairs(held) do
+            if item.model == model then
+                held[owner] = nil
+                message(owner,"Your egg was stolen!")
+                break
+            end
+        end
+
+        held[player] = {
+            model = model,
+            data = data
+        }
+
+        attach(model,root,CFrame.new(0,5,0))
+        message(player,"Egg collected! Press Hatch.")
+    end)
+
+    activeEgg = model
+
+    remote:FireAllClients("Message",
+        "Divine Prismatic Behemoth spawned in the forest!")
+end
+
+remote.OnServerEvent:Connect(function(p, action, a, b)
+
+    if action == "Spawn" then
+        spawnEgg(p,a,b)
+
+    elseif action == "Hatch" then
+        local item = held[p]
+        if not item then
+            message(p,"Collect an egg first.")
+            return
+        end
+
+        held[p] = nil
+
+        if activeEgg == item.model then
+            activeEgg = nil
+        end
+
+        item.model:Destroy()
+
+        if equipped[p] then
+            equipped[p]:Destroy()
+            equipped[p] = nil
+        end
+
+        pets[p] = item.data
+        indexed[p] = indexed[p] or "Unlocked"
+
+        message(p,"Hatched! Equip your pet and claim index.")
+
+    elseif action == "Equip" then
+        local data = pets[p]
+        local root = getRoot(p)
+
+        if not data or not root then
+            message(p,"Hatch an egg first.")
+            return
+        end
+
+        if equipped[p] then
+            equipped[p]:Destroy()
+        end
+
+        local model = createModel(true,data.mutation)
+        model:ScaleTo(data.height/8)
+        model.Parent = workspace
+
+        attach(model,root,CFrame.new(10,0,8))
+        equipped[p] = model
+
+        message(p,"Pet equipped! Revenue started.")
+
+    elseif action == "Unequip" then
+        if equipped[p] then
+            equipped[p]:Destroy()
+            equipped[p] = nil
+            message(p,"Pet unequipped.")
+        end
+
+    elseif action == "ClaimIndex" then
+        if indexed[p] == "Unlocked" then
+            indexed[p] = "Claimed"
+            p.leaderstats.Money.Value += INDEX_REWARD
+            message(p,"Index reward claimed: $4 Trillion!")
+        else
+            message(p,"Index reward unavailable.")
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(1) do
+        for p, model in pairs(equipped) do
+            local data = pets[p]
+
+            if p.Parent and model.Parent and data then
+                local income = BASE_INCOME
+                    * mutations[data.mutation].Mult
+                    * (data.height/15)
+
+                p.leaderstats.Money.Value += math.floor(income)
+            end
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+    if equipped[p] then equipped[p]:Destroy() end
+    if held[p] then held[p].model:Destroy() end
+
+    equipped[p] = nil
+    held[p] = nil
+    pets[p] = nil
+    indexed[p] = nil
+    cooldown[p] = nil
+end)local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local remote = RS:WaitForChild("PrismaticEvent")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "PrismaticPanel"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function round(obj, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0,radius)
+    corner.Parent = obj
+end
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(310,350)
+frame.Position = UDim2.new(0.5,-155,0.15,0)
+frame.BackgroundColor3 = Color3.fromRGB(22,19,36)
+frame.BorderSizePixel = 0
+frame.Parent = gui
+round(frame,14)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(170,90,255)
+stroke.Thickness = 2
+stroke.Parent = frame
+
+local function button(parent,text,x,y,w,h,color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(w,h)
+    b.Position = UDim2.fromOffset(x,y)
+    b.BackgroundColor3 = color or Color3.fromRGB(90,55,170)
+    b.TextColor3 = Color3.new(1,1,1)
+    b.Text = text
+    b.TextScaled = true
+    b.Font = Enum.Font.GothamBold
+    b.Parent = parent
+    round(b,8)
+    return b
+end
+
+local header = button(frame,
+    "PRISMATIC BEHEMOTH",8,8,210,38)
+
+local mini = button(frame,"−",224,8,36,38)
+local close = button(frame,"X",266,8,36,38,
+    Color3.fromRGB(180,45,60))
+
+local content = Instance.new("Frame")
+content.BackgroundTransparency = 1
+content.Position = UDim2.fromOffset(8,54)
+content.Size = UDim2.new(1,-16,1,-62)
+content.Parent = frame
+
+local minimized = false
+local fullSize = frame.Size
+
+mini.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    content.Visible = not minimized
+
+    frame.Size = minimized
+        and UDim2.fromOffset(310,54)
+        or fullSize
+
+    mini.Text = minimized and "+" or "−"
+end)
+
+local reopen = button(gui,"Open Spawner",10,70,130,38)
+reopen.Visible = false
+
+close.MouseButton1Click:Connect(function()
+    frame.Visible = false
+    reopen.Visible = true
+end)
+
+reopen.MouseButton1Click:Connect(function()
+    frame.Visible = true
+    reopen.Visible = false
+end)
+
+-- Movable panel: PC and mobile
+local dragging = false
+local dragStart
+local startPos
+local dragInput
+
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = frame.Position
+        dragInput = input
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if not dragging then return end
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+    or input == dragInput then
+
+        local delta = input.Position-dragStart
+
+        frame.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset+delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset+delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == dragInput
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+    end
+end)
+
+local sizeBox = Instance.new("TextBox")
+sizeBox.Size = UDim2.fromOffset(290,36)
+sizeBox.Position = UDim2.fromOffset(2,0)
+sizeBox.Text = "15"
+sizeBox.PlaceholderText = "Height: 15 - 190"
+sizeBox.BackgroundColor3 = Color3.fromRGB(45,40,65)
+sizeBox.TextColor3 = Color3.new(1,1,1)
+sizeBox.TextScaled = true
+sizeBox.ClearTextOnFocus = false
+sizeBox.Parent = content
+round(sizeBox,8)
+
+local mutation = "Normal"
+local list = {"Normal","Gold","Silver","Rainbow"}
+local index = 1
+
+local selectMutation = button(content,
+    "Mutation: Normal",2,44,290,34)
+
+selectMutation.MouseButton1Click:Connect(function()
+    index = index%#list+1
+    mutation = list[index]
+    selectMutation.Text = "Mutation: "..mutation
+end)
+
+local spawn = button(content,"SPAWN ONE EGG",
+    2,86,290,42,Color3.fromRGB(20,145,85))
+
+spawn.MouseButton1Click:Connect(function()
+    local height = math.clamp(
+        tonumber(sizeBox.Text) or 15,15,190
+    )
+
+    sizeBox.Text = tostring(height)
+    remote:FireServer("Spawn",height,mutation)
+end)
+
+local hatch = button(content,"Hatch Egg",2,138,140,34)
+local equip = button(content,"Equip Pet",150,138,140,34)
+
+local claim = button(content,"Claim Index",2,180,140,34)
+local unequip = button(content,"Unequip",150,180,140,34)
+
+hatch.MouseButton1Click:Connect(function()
+    remote:FireServer("Hatch")
+end)
+
+equip.MouseButton1Click:Connect(function()
+    remote:FireServer("Equip")
+end)
+
+claim.MouseButton1Click:Connect(function()
+    remote:FireServer("ClaimIndex")
+end)
+
+unequip.MouseButton1Click:Connect(function()
+    remote:FireServer("Unequip")
+end)
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.fromOffset(290,60)
+status.Position = UDim2.fromOffset(2,224)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.fromRGB(230,210,255)
+status.TextWrapped = true
+status.TextScaled = true
+status.Text = "Ready to spawn!"
+status.Parent = content
+
+remote.OnClientEvent:Connect(function(action,text)
+    if action == "Message" then
+        status.Text = text
+    end
+end)
